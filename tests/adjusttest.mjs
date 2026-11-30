@@ -1,0 +1,27 @@
+// Admin corrects "tea made" by hand: cup count only — no money, sales or pending bills change.
+import fs from 'fs';
+const c = JSON.parse(fs.readFileSync('.dev-test-logins.json'));
+const B = 'http://127.0.0.1:8787';
+const call = async (tok, m, p, b) => { const r = await fetch(B + p, { method: m, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) }, body: b ? JSON.stringify(b) : undefined }); return { s: r.status, j: await r.json().catch(() => ({})) }; };
+const A = (await call(null, 'POST', '/api/login', c.admin)).j.token, T = (await call(null, 'POST', '/api/login', c.tea)).j.token;
+let pass = 0, fails = 0; const ok = (x, m) => { x ? pass++ : fails++; console.log((x ? 'PASS ' : 'FAIL ') + m); };
+if (!(await call(A, 'GET', '/api/day')).j.open) await call(A, 'POST', '/api/day/open', {});
+const dash = async () => (await call(A, 'GET', '/api/tea/dash')).j;
+const d0 = await dash(); const m0 = d0.today.made;
+ok((await call(T, 'POST', '/api/tea/adjust', { qty: 1, reason: 'x' })).s === 403, 'tea staff cannot correct tea made');
+ok((await call(A, 'POST', '/api/tea/adjust', { qty: 2, reason: '' })).s === 400, 'needs a reason');
+ok((await call(A, 'POST', '/api/tea/adjust', { qty: 0, reason: 'x' })).s === 400, 'needs a number of cups');
+let r = await call(A, 'POST', '/api/tea/adjust', { qty: 3, reason: 'Staff tea' });
+let d1 = await dash();
+ok(r.s === 200 && d1.today.made.cups === m0.cups + 3 && d1.today.made.adjust === m0.adjust + 3, 'add 3 cups → tea made +3');
+ok(d1.today.made.worth === m0.worth && d1.today.sales === d0.today.sales && d1.today.collected === d0.today.collected && d1.today.profit === d0.today.profit, 'no money changes (worth, received, collected, P/L)');
+ok(d1.today.cups_pending === d0.today.cups_pending, 'pending bills unchanged');
+await call(A, 'POST', '/api/tea/adjust', { qty: -1, reason: 'Written by mistake' });
+let d2 = await dash();
+ok(d2.today.made.cups === m0.cups + 2 && d2.adjust_today.length >= 2, 'take off 1 → +2 overall, both listed for today');
+const row = d2.last30.find((x) => x.day === d2.day);
+ok(row && row.cups === d2.today.made.cups, '30-day list shows the corrected cups too');
+ok((await call(A, 'POST', '/api/tea/adjust', { qty: -(d2.today.made.cups + 1), reason: 'too many' })).s === 400, 'cannot go below 0 cups');
+const log = (await call(A, 'GET', '/api/admin/audit')).j.audit.filter((x) => x.action === 'tea_adjust');
+ok(log.some((x) => /\+3 cups \(Staff tea\)/.test(x.detail)) && log.some((x) => /-1 cup \(Written by mistake\)/.test(x.detail)), 'both corrections in the activity log');
+console.log(`\n${pass} pass, ${fails} fail`);

@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.env
+.env.*
+*.db
+.DS_Store
+__pycache__/
+.dev-test-logins.json

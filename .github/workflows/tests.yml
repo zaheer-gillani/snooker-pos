@@ -1,0 +1,19 @@
+name: tests
+on: [push, pull_request]
+jobs:
+  server-tests:
+    runs-on: ubuntu-latest
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install Wrangler
+        working-directory: cloud
+        run: npm ci
+      - name: Check the app code parses
+        run: node --check web/app.js && node --check web/sw.js && node --check cloud/worker.js
+      - name: Run all 20 server test files on a clean local database
+        run: bash tests/run.sh

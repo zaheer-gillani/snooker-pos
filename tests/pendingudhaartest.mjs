@@ -1,0 +1,51 @@
+// A pending person can be moved to udhaar: no money, no sale, part payments kept, can be paid later.
+import fs from 'fs';
+const c = JSON.parse(fs.readFileSync('.dev-test-logins.json'));
+const B = 'http://127.0.0.1:8787';
+const call = async (tok, m, p, b) => { const r = await fetch(B + p, { method: m, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) }, body: b ? JSON.stringify(b) : undefined }); return { s: r.status, j: await r.json().catch(() => ({})) }; };
+const A = (await call(null, 'POST', '/api/login', c.admin)).j.token, K = (await call(null, 'POST', '/api/login', c.snooker)).j.token, T = (await call(null, 'POST', '/api/login', c.tea)).j.token;
+let pass = 0, fails = 0; const ok = (x, m) => { x ? pass++ : fails++; console.log((x ? 'PASS ' : 'FAIL ') + m); };
+if (!(await call(A, 'GET', '/api/day')).j.open) await call(A, 'POST', '/api/day/open', {});
+const D = (await call(A, 'GET', '/api/day')).j.open.day;
+const sales = async () => (await call(A, 'GET', `/api/admin/report?from=${D}&to=${D}`)).j.totals.all.total;
+const owed = async () => (await call(K, 'GET', '/api/udhaar')).j;
+const pendingOf = (u, n) => u.running.filter((b) => b.customer === n);
+const udhaarOf = (u, n) => u.pending.filter((b) => b.customer === n);
+const sum = (l) => l.reduce((a, b) => a + b.left_amount, 0);
+
+await call(K, 'POST', '/api/owed/add', { kind: 'pending', name: 'Move Me', amount: 500, client_key: 'k-p2u-0001' });
+await call(K, 'POST', '/api/owed/add', { kind: 'pending', name: 'Move Me', amount: 300, client_key: 'k-p2u-0002' });
+let u = await owed(); const bills = pendingOf(u, 'Move Me');
+await call(K, 'POST', '/api/owed/receive', { ids: bills.map((b) => b.id), amount: 200, payment: 'cash', client_key: 'k-p2u-0003' });
+u = await owed(); const s0 = await sales(); const pend0 = u.running_total, udh0 = u.total;
+ok(sum(pendingOf(u, 'Move Me')) === 600, 'Move Me has Rs 600 pending (800 − 200 part payment)');
+ok((await call(T, 'POST', '/api/owed/to-udhaar', { ids: bills.map((b) => b.id) })).s === 403, 'tea staff cannot move it');
+ok((await call(K, 'POST', '/api/owed/to-udhaar', { ids: [] })).s === 400, 'needs bills');
+let r = await call(K, 'POST', '/api/owed/to-udhaar', { ids: bills.map((b) => b.id) });
+u = await owed();
+ok(r.s === 200 && r.j.moved === 2 && r.j.amount === 600, 'snooker staff moves 2 bills, Rs 600');
+ok(pendingOf(u, 'Move Me').length === 0 && sum(udhaarOf(u, 'Move Me')) === 600, 'gone from pending, Rs 600 on udhaar');
+ok(u.running_total === pend0 - 600 && u.total === udh0 + 600, 'totals: pending −600, udhaar +600');
+ok(udhaarOf(u, 'Move Me').every((b) => bills.some((x) => x.id === b.id && x.sale_day === b.sale_day && x.total === b.total)), 'same bills, same days, same totals');
+ok(udhaarOf(u, 'Move Me').reduce((a, b) => a + b.paid_amount, 0) === 200, 'the Rs 200 part payment is kept');
+ok(await sales() === s0, 'not a sale');
+r = await call(K, 'POST', '/api/owed/to-udhaar', { ids: bills.map((b) => b.id) });
+u = await owed();
+ok(r.s === 200 && r.j.moved === 0 && u.total === udh0 + 600, 'pressed twice: nothing moves again');
+await call(K, 'POST', '/api/owed/receive', { ids: bills.map((b) => b.id), amount: 600, payment: 'cash', client_key: 'k-p2u-0004' });
+u = await owed();
+ok(udhaarOf(u, 'Move Me').length === 0 && await sales() === s0 + 600, 'paying it later clears it and goes into sales');
+
+// a bill riding on a playing table cannot be moved
+await call(K, 'POST', '/api/owed/add', { kind: 'pending', name: 'Table Person', amount: 100, client_key: 'k-p2u-0005' });
+u = await owed(); const tp = pendingOf(u, 'Table Person');
+const b = (await call(K, 'GET', '/api/snooker/board')).j; const free = b.tables.find((t) => !t.game);
+const g = (await call(K, 'POST', '/api/snooker/start', { table_id: free.id, game_type_id: b.game_types[0].id, customer: 'Table Person', players: 2, carry_ids: tp.map((x) => x.id) })).j.id;
+r = await call(K, 'POST', '/api/owed/to-udhaar', { ids: tp.map((x) => x.id) });
+ok(r.s === 409 && /Bill the table first/.test(r.j.error), 'on a playing table: refused with a clear message');
+await call(K, 'POST', `/api/snooker/games/${g}/cancel`, { reason: 'test' });
+r = await call(K, 'POST', '/api/owed/to-udhaar', { ids: tp.map((x) => x.id) });
+ok(r.s === 200 && r.j.moved === 1, 'after the table ends it can be moved');
+const log = (await call(A, 'GET', '/api/admin/audit')).j.audit.filter((x) => x.action === 'pending_to_udhaar');
+ok(log.some((x) => /Move Me: Rs 600 moved from pending to udhaar/.test(x.detail)), 'written in the activity log');
+console.log(`\n${pass} pass, ${fails} fail`);

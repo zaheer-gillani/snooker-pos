@@ -1,0 +1,47 @@
+// Tea ordered on a snooker table is billed as tea sales (tea counter), games as snooker sales.
+import fs from 'fs';
+const c = JSON.parse(fs.readFileSync('.dev-test-logins.json'));
+const B = 'http://127.0.0.1:8787';
+const call = async (tok, m, p, b) => { const r = await fetch(B + p, { method: m, headers: { 'content-type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) }, body: b ? JSON.stringify(b) : undefined }); return { s: r.status, j: await r.json().catch(() => ({})) }; };
+const A = (await call(null, 'POST', '/api/login', c.admin)).j.token, K = (await call(null, 'POST', '/api/login', c.snooker)).j.token;
+let pass = 0, fails = 0; const ok = (x, m) => { x ? pass++ : fails++; console.log((x ? 'PASS ' : 'FAIL ') + m); };
+if (!(await call(A, 'GET', '/api/day')).j.open) await call(A, 'POST', '/api/day/open', {});
+const D = (await call(A, 'GET', '/api/day')).j.open.day;
+const totals = async () => (await call(A, 'GET', `/api/admin/report?from=${D}&to=${D}`)).j.totals;
+const dash = async () => (await call(A, 'GET', '/api/tea/dash')).j;
+const board = (await call(K, 'GET', '/api/snooker/board')).j;
+const tea = board.counter_items.find((i) => i.side === 'tea' && i.name === 'Tea');
+const snk = board.counter_items.find((i) => i.side === 'snooker');
+ok(!!tea && tea.price === 80, 'table item list includes the tea counter\'s Tea (Rs 80)');
+const gt = board.game_types.find((g) => g.name === 'Basic game').id;
+const t0 = await totals(); const d0 = await dash();
+let g = (await call(K, 'POST', '/api/snooker/start', { table_id: 1, game_type_id: gt, customer: 'Zia rehman', players: 2 })).j.id;
+let r = await call(K, 'PUT', `/api/snooker/games/${g}/items`, { items: [{ item_id: tea.id, qty: 2 }, { item_id: snk.id, qty: 1 }] });
+ok(r.s === 200 && r.j.items_total === 160 + snk.price, 'table holds 2 tea + 1 snooker item');
+let b = (await call(K, 'GET', '/api/snooker/board')).j.tables[0].game;
+ok(b.items.some((x) => x.side === 'tea'), 'table account shows the tea as tea counter');
+r = await call(K, 'POST', `/api/snooker/games/${g}/checkout`, { payment: 'cash', client_key: 'k-tabletea-001' });
+ok(r.j.side === 'snooker' && r.j.total === 100 + snk.price, `snooker bill: game 100 + item ${snk.price}`);
+ok(r.j.also && r.j.also.side === 'tea' && r.j.also.total === 160 && r.j.also.payment === 'cash', 'tea bill: 2 cups Rs 160, same payment');
+const again = await call(K, 'POST', `/api/snooker/games/${g}/checkout`, { payment: 'cash', client_key: 'k-tabletea-001' });
+ok(again.j.id === r.j.id && again.j.also?.id === r.j.also.id, 'retry gives the same two bills');
+const t1 = await totals(); const d1 = await dash();
+ok(t1.tea.total === t0.tea.total + 160 && t1.snooker.total === t0.snooker.total + 100 + snk.price, 'tea sales +160, snooker sales + games/items');
+ok(d1.today.cups_paid === d0.today.cups_paid + 2 && d1.today.sales === d0.today.sales + 160, 'Tea tab counts the 2 cups');
+ok(!(await call(K, 'GET', '/api/snooker/board')).j.tables[0].game, 'table free after paying');
+// pending: both bills owed under the same name
+g = (await call(K, 'POST', '/api/snooker/start', { table_id: 2, game_type_id: gt, customer: 'Fahad', players: 2 })).j.id;
+await call(K, 'PUT', `/api/snooker/games/${g}/items`, { items: [{ item_id: tea.id, qty: 1 }] });
+r = await call(K, 'POST', `/api/snooker/games/${g}/checkout`, { payment: 'pending', client_key: 'k-tabletea-002' });
+ok(r.j.status === 'udhaar' && r.j.also?.status === 'udhaar', 'pending: snooker + tea bills both pending');
+const L = (await call(K, 'GET', '/api/udhaar')).j;
+ok(L.running.filter((x) => x.customer === 'Fahad').reduce((a, x) => a + x.left_amount, 0) >= 180, 'Fahad owes game 100 + tea 80');
+// only tea on a table (game removed)
+g = (await call(K, 'POST', '/api/snooker/start', { table_id: 3, game_type_id: gt, customer: 'Walk in', players: 2 })).j.id;
+const acc = (await call(K, 'GET', '/api/snooker/board')).j.tables[2].game;
+await call(K, 'POST', `/api/snooker/games/${g}/remove-game`, { line_id: acc.games[0].id });
+await call(K, 'PUT', `/api/snooker/games/${g}/items`, { items: [{ item_id: tea.id, qty: 3 }] });
+r = await call(K, 'POST', `/api/snooker/games/${g}/checkout`, { payment: 'online', client_key: 'k-tabletea-003' });
+ok(r.j.side === 'tea' && r.j.total === 240 && !r.j.also, 'only tea on a table → one tea bill Rs 240');
+ok(!(await call(K, 'GET', '/api/snooker/board')).j.tables[2].game, 'that table is free too');
+console.log(`\n${pass} pass, ${fails} fail`);

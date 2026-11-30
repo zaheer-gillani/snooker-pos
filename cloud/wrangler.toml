@@ -1,0 +1,20 @@
+name = "snooker-club"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# The phone app is served by the same Worker: one deploy, one link.
+[assets]
+directory = "../web"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "snooker-club"
+database_id = "PUT-DATABASE-ID-HERE"
+
+# Run the server next to the database (D1 is in Western Europe, answers from Paris).
+# Without this the server runs near the phone (Karachi) and every database question
+# crosses to Europe and back (~0.3 s each; the Tea tab asks ~34). Added 23 Oct 2026.
+[placement]
+region = "aws:eu-central-1"
